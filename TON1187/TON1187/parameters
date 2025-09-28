@@ -1,0 +1,44 @@
+listname        list
+whichspec       raw
+z               0.07885
+------------------------------------------------------------
+shift_lim1      4990               # left wavelength for shift correction     (in the rest-frame)
+shift_lim2      5025               # right wavelength for shift correction    (in the rest-frame)
+contil1         4777.0               # left edge of left continuum window       (in the rest-frame)
+contil2         4797.0               # right edge of left continuum window      (in the rest-frame)
+contir1         4970.0               # left edge of right continuum window      (in the rest-frame)
+contir2         4990.0               # right edge of right continuum window     (in the rest-frame)
+------------------------------------------------------------
+oiii_flux       4.854903316097656e-14  # oiii5007 flux
+oiii_win1       5383               # for oiii calibration                     (in the observed-frame)
+oiii_win2       5422               # for oiii calibration                     (in the observed-frame)
+oiii_con_left1  5376               # for oiii calibration                     (in the observed-frame)
+oiii_con_left2  5383               # for oiii calibration                     (in the observed-frame)
+oiii_con_right1 5422               # for oiii calibration                     (in the observed-frame)
+oiii_con_right2 5437               # for oiii calibration                     (in the observed-frame)
+sn_percentile   80
+------------------------------------------------------------
+win5100_1       5075               # 5100 window                              (in the rest-frame)
+win5100_2       5125               # 5100 window                              (in the rest-frame)
+syserr_win_1    4740               # 5100 window                              (in the rest-frame)
+syserr_win_2    5125               # 5100 window                              (in the rest-frame)
+------------------------------------------------------------
+sn_crit         0                  # sn ratio criteria
+------------------------------------------------------------
+con_l_1        4777.0                # for final flux measurements              (in the rest-frame)
+con_l_2        4797.0                # for final flux measurements              (in the rest-frame)
+con_r_1        4970.0                # for final flux measurements              (in the rest-frame)
+con_r_2        4990.0                # for final flux measurements              (in the rest-frame)
+con_5100_1     5075                # for final flux measurements              (in the rest-frame)
+con_5100_2     5125                # for final flux measurements              (in the rest-frame)
+hb_1           4797.0                # for final flux measurements              (in the rest-frame)
+hb_2           4932                # for final flux measurements   4937       (in the rest-frame)
+oiii_1         4984                # for final flux measurements              (in the rest-frame)
+oiii_2         5033                # for final flux measurements              (in the rest-frame)
+------------------------------------------------------------
+hb_plo_1       4825                # for final flux measurements              (in the rest-frame)
+hb_plo_2       4894.0                # for final flux measurements              (in the rest-frame)
+oiii4959_l      4939
+oiii4959_r      4972
+ccf_bin1       -10
+ccf_bin2       70
