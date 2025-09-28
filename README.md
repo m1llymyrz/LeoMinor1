@@ -1,5 +1,4 @@
 #LeoMinor1
-#LeoMinor1
 
 Amelia "Mila" Dieta Myers
 University of Wyoming
@@ -18,3 +17,5 @@ Use a code called PyCali to calibrate WIRO, ZTF r band, and ZTF g band data
 Use ICCF to analyze the statistics of our calibration
 Create a dynamically modeled system to describe the BLR
 Create a velocity delay map
+
+
