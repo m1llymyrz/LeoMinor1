@@ -15,13 +15,13 @@ each one a complete BRAINS run folder containing:
                                    Redshift      <- z from the object's `parameters` file
                                    ContinuumFile <- data/<continuum file>
                                    Line2DFile    <- data/brains_hb_<season>.txt_m#
-  brains_start, post_process_start         copied from brains_resources/ (the cluster job scripts);
-                                 job names set to brains[-post]-<season>-model<N>. They run in the
-                                 folder you submit from: cd into the model folder, then sbatch brains_start
+  brains_start.sh, post_process_start      copied unchanged from brains_resources/ (the cluster job
+                                 scripts). In brains_start.sh, fill in the two update_line_... lines
+                                 (your path to the model folder, and to its param_line2d, on ARCC).
   parameters                     the object's parameters file
 
 Still yours to set before running BRAINS: anything in param/OPTIONS2D and OPTIONSCON, other
-param_line2d settings (e.g. BLRParFix), and the node/core numbers in brains_start and
+param_line2d settings (e.g. BLRParFix), the two update_line_... lines in brains_start.sh, and
 post_process_start on the cluster.
 
 Usage (from software/):
@@ -46,7 +46,7 @@ CONTINUA = {
     'unchecked': 'cont_dynmod_from_all_season_{s}_unchecked_time_delay.txt',
     'surveys': 'cont_dynmod_with_surveys_{s}.txt',
 }
-TEMPLATES = ('param_line2d', 'brains_start', 'post_process_start')
+TEMPLATES = ('param_line2d', 'brains_start.sh', 'post_process_start')
 BLR_MODELS = range(1, 10)      # BRAINS FlagBLRModel 1-9 (6 = Pancoast et al. 2014, the one used so far)
 
 
@@ -105,7 +105,7 @@ def make_input(arg):
     print(f'\nparam_line2d: Redshift {z:g}, ContinuumFile data/{os.path.basename(cont)}, '
           f'Line2DFile data/{os.path.basename(line)}')
     print('Before running BRAINS: check param/OPTIONS2D and OPTIONSCON, and set the nodes/cores in '
-          'brains_start and post_process_start on the cluster.\n'
+          'brains_start.sh (fill in its two update_line_... lines) and post_process_start on the cluster.\n'
           'Upload each model folder and run BRAINS inside it.')
 
 
@@ -120,14 +120,6 @@ def make_model_folder(arg, out, model, z, template, cont, line, params):
     shutil.copytree(os.path.join(arg.brains_resources, 'param'), os.path.join(out, 'param'))
     for name in TEMPLATES[1:]:
         shutil.copy(os.path.join(arg.brains_resources, name), out)
-    for name, prefix in (('brains_start', 'brains'), ('post_process_start', 'brains-post')):
-        job = os.path.join(out, name)                # name the cluster jobs after the season and model
-        with open(job) as fh:
-            script = fh.read()
-        script = re.sub(r'^(#SBATCH --job-name=)\S*', rf'\g<1>{prefix}-{arg.season}-model{model}', script,
-                        count=1, flags=re.M)
-        with open(job, 'w') as fh:
-            fh.write(script)
     shutil.copy(params, out)
 
     text = set_value(template, 'FlagBLRModel', str(model))
@@ -160,7 +152,7 @@ FIELDS = [
     sw.Field('brains_cont', 'Continuum file', 'choice', 'checked',
              'checked = time-delay-checked file from create_cont_dynmod.py', options=tuple(CONTINUA)),
     sw.Field('brains_resources', 'brains_resources folder', 'dir', default_resources,
-             'templates: param/, param_line2d, brains_start, post_process_start'),
+             'templates: param/, param_line2d, brains_start.sh, post_process_start'),
     sw.Field('overwrite', 'Replace an existing folder', 'bool', 'no',
              'deletes and rebuilds those model<N>/ folders (your edits there are lost)', remember=False),
 ]

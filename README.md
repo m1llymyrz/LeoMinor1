@@ -273,20 +273,21 @@ Options: `--models <numbers>` (default 6), `--cont checked|unchecked|surveys`, `
 Writes `brains_input/<season>/model<N>/` for each model, each one a complete run folder:
 - `data/`: the continuum file and `brains_hb_<season>.txt_m#`
 - `param_line2d`: the template, with **FlagBLRModel**, **Redshift** (from `parameters`), **ContinuumFile** and **Line2DFile** filled in
-- `param/OPTIONS2D`, `param/OPTIONSCON`, `brains_start`, `post_process_start`: copied unchanged
+- `param/OPTIONS2D`, `param/OPTIONSCON`, `brains_start.sh`, `post_process_start`: copied unchanged
 - `parameters`: the object's parameters file
 
 If a `model<N>/` folder already exists, the script stops so it doesn't overwrite your edits or BRAINS results. Tick "Replace an existing folder", or add `--overwrite`, to rebuild it, or leave that model out of the list. Upload each model folder and run BRAINS inside it.
 
 **Still yours to set before running BRAINS:**
 - anything in `param/OPTIONS2D` and `OPTIONSCON`
-- nothing in the job scripts, normally. Each runs in the folder you submit it from, and the job names are already `brains-<season>-model<N>` and `brains-post-<season>-model<N>`. If your run differs, check the **settings** block at the top of `brains_start` / `post_process_start`: the BRAINS program, `CDNEST_LIB` (the CDNest library folder, default `~/CDNest_debug`), and the temperature (`-pt20` for post-processing). Memory, cores and time are the `#SBATCH` lines.
+- in each model folder's `brains_start.sh`, the last two lines:
+  - `cd <update_line_with_your_file_path_to_model_folder>`: replace the placeholder (including the `<>`) with your path to that model folder on ARCC
+  - `srun ... <update_line_with_your_file_path_to_param_line2d>`: replace the placeholder (including the `<>`) with your path to that folder's `param_line2d`
+- `post_process_start` is Aidan's original (Teton modules); update it for MedicineBow before using it
 
 **Running on ARCC** (MedicineBow), for each model folder:
 ```
-cd <your path>/season2/model6
-sbatch brains_start            # the BRAINS run (up to 5.5 days)
-sbatch post_process_start      # the posterior sample; can run while brains_start is still going
+sbatch brains_start.sh         # screen output in loggy.log / ohno.err
 ```
 Then copy the result files back (see step 9).
 

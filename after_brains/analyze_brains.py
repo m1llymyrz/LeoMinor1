@@ -149,7 +149,7 @@ def run_temperature(run_dir):
     Reads 'TEMPERATURE=20' (the current job scripts) or a '-pt20' / '-t20' option on the brains command line
     (older scripts).
     """
-    for name in ('post_process_start', 'brains_start'):
+    for name in ('post_process_start', 'brains_start.sh', 'brains_start'):
         path = os.path.join(run_dir, name)
         if not os.path.isfile(path):
             continue
