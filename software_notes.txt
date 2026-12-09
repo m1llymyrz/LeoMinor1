@@ -1,0 +1,129 @@
+=====================================================
+brains_and_int_hb.py 
+===================================================== 
+- integrates the h-beta profile for reverberation mapping and writes that to that file "integrated_season#_hb.txt_m#" in the integrated directory
+- formats the h-beta profiles for BRAINS and writes them, ready for use in brains, to "brains_hb_season#.txt_m#"
+
+
+
+
+=====================================================
+check_model_params.py
+=====================================================
+- produces a histogram of all mcmc-explored paramater spaces for all black hole paramaters; used in "analysis" after running BRAINS
+on the supercomputer: "model_param_hist.pdf"
+
+
+
+
+=====================================================
+com_list.py
+=====================================================
+- creates a list of all seasons' combined.txt file names/epochs "combined.txt_season#"
+
+
+
+
+
+
+=====================================================
+correlation_test.py
+=====================================================
+- check the correlations of a desired parameter with all other black hole parameters; used in "analysis" ater running BRAINS on the supercomputer
+- saves this graph as "correlations_with_<parameter>.pdf"
+
+
+
+
+
+=====================================================
+create_cont_dynmod.py
+=====================================================
+- produces the continuum files needed in BRAINS
+- checks for data within the predicted time delay and searches prior to the first WIRO continuum day if not enough continuum data is found initially
+- outputs three continuum files: "cont_dynmod_from_all_seasons_season#_time_delay_checked.txt" which is the continuum where the time delay region was checked for extra data; "cont_dynmod_from_all_seasons_season#_unchecked_time_delay.txt" which is the continuum file where the time delay was not checked for data count; and "cont_dynmod_with_surveys_seasons#.txt", which is more of an ancillary output right now
+
+
+
+
+
+=====================================================
+grab_data.py
+=====================================================
+- downloads/grabs ASAS-SN, ZTF, and WIRO continuum/h-beta data and formats them properly for use in later scripts
+- outputs asas.txt and ztf.txt that are the respective text files that have asas-sn/ztf data pulled
+- outputs season#_cont_combined.txt that has each season's combined (i.e. asas-sn and ztf and WIRO data) continuum file
+- outputs "all_seasons_cont_combined.txt" file that has all of the seasons's continuums combined
+- outputs season#_hb.txt files for the WIRO h-beta line data
+
+
+
+
+
+
+=====================================================
+mfv_cont_adj.py
+=====================================================
+- intakes the final combined continuum files and subtracts a constant flux from it to adjust the mean fractional variance to the desired multiple
+of the h-beta mean fractional variance
+- outputs mfv_adj_factor_#_<cont_name>_m#, which is the new MFV adjusted continuum file for use with brains
+
+
+
+
+
+
+=====================================================
+plot_cont_hb_fluxes.py
+=====================================================
+- plots the final continuum and integrated h-beta data to visually see the principle of "reverberation mapping" and to judge whether to adjust the mean
+fractional variance
+- outputs "lightcurve_plot_all_seasons_season#_time_delay.pdf"
+
+
+
+
+
+
+=====================================================
+plot_meanrms.py
+=====================================================
+plots the root mean square fluxes of the continuum dataset, which makes determining the best agn power law limits easier
+
+
+
+
+
+
+=====================================================
+pycali_do.py
+=====================================================
+- uses the intercalibration code PyCali to intercalibrate different datasets (i.e. ASAS-SN, WIRO, ZTF) together 
+- outputs many things to be used in redo_pycali.py
+
+
+
+
+
+=====================================================
+redo_pycali.py
+=====================================================
+- begins by showing the residual values of pycali_do.py and asking if re-intercalibration is needed
+- if so, runs pycali again and saves results of re-intercalibrated data in "pycali/for_create_cont". 
+if not, saves the results of pycali_do.py in the "pycali/for_create_cont" directory
+- if no re-intercalibration, file saved to for_create_cont is "season#_cont_combined.txt_cali"
+- if re-intercalibrated, file saved is "season#_cont_combined_new.txt_cali"
+
+
+
+
+
+=====================================================
+sub_nar.py
+=====================================================
+- intakes the full spectrum data and subtracts off the power law, narrow h-beta line, and OIII lines to isolate the h-beta emission line
+- outputs multiple files, named "date_combined.txt.nar_sub_m#", where # is the chosen error propagation methods
+- outputs 2 pdf's per epoch, one named "date_spec.pdf" that is the full spectrum and h-beta line profile after subtractions
+and "date_sub.pdf" that is the subtraction step plots
+- outputs "nar_sub_combined.txt_season#_m#" which is a list of all "date_combined.txt" files
+

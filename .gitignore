@@ -1,0 +1,6 @@
+.venv/
+__pycache__/
+*.pyc
+.last_object_folder
+dev_testing/
+.ipynb_checkpoints/
