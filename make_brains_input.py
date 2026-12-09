@@ -15,7 +15,9 @@ each one a complete BRAINS run folder containing:
                                    Redshift      <- z from the object's `parameters` file
                                    ContinuumFile <- data/<continuum file>
                                    Line2DFile    <- data/brains_hb_<season>.txt_m#
-  brains_start, post_process_start         copied from brains_resources/ (the cluster job scripts)
+  brains_start, post_process_start         copied from brains_resources/ (the cluster job scripts);
+                                 job names set to brains[-post]-<season>-model<N>. They run in the
+                                 folder you submit from: cd into the model folder, then sbatch brains_start
   parameters                     the object's parameters file
 
 Still yours to set before running BRAINS: anything in param/OPTIONS2D and OPTIONSCON, other
@@ -118,6 +120,14 @@ def make_model_folder(arg, out, model, z, template, cont, line, params):
     shutil.copytree(os.path.join(arg.brains_resources, 'param'), os.path.join(out, 'param'))
     for name in TEMPLATES[1:]:
         shutil.copy(os.path.join(arg.brains_resources, name), out)
+    for name, prefix in (('brains_start', 'brains'), ('post_process_start', 'brains-post')):
+        job = os.path.join(out, name)                # name the cluster jobs after the season and model
+        with open(job) as fh:
+            script = fh.read()
+        script = re.sub(r'^(#SBATCH --job-name=)\S*', rf'\g<1>{prefix}-{arg.season}-model{model}', script,
+                        count=1, flags=re.M)
+        with open(job, 'w') as fh:
+            fh.write(script)
     shutil.copy(params, out)
 
     text = set_value(template, 'FlagBLRModel', str(model))

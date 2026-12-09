@@ -144,13 +144,20 @@ def read_para_names(path):
 
 
 def run_temperature(run_dir):
-    """The -t temperature in post_process_start (or brains_start); 1 if none is found."""
+    """The posterior temperature from post_process_start (or brains_start); 1 if none is found.
+
+    Reads 'TEMPERATURE=20' (the current job scripts) or a '-pt20' / '-t20' option on the brains command line
+    (older scripts).
+    """
     for name in ('post_process_start', 'brains_start'):
         path = os.path.join(run_dir, name)
-        if os.path.isfile(path):
-            m = re.search(r'brains\s+\S+\s+-[a-z]*t\s*([\d.]+)', open(path).read())
-            if m:
-                return float(m.group(1)), name
+        if not os.path.isfile(path):
+            continue
+        text = open(path).read()
+        m = (re.search(r'^\s*TEMPERATURE=([\d.]+)', text, re.M) or
+             re.search(r'^\s*(?:srun|mpiexec|mpirun)?.*?brains\S*\s+\S+\s+-[a-z]*t\s*([\d.]+)', text, re.M | re.I))
+        if m:
+            return float(m.group(1)), name
     return 1.0, None
 
 

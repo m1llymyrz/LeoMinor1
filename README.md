@@ -280,7 +280,15 @@ If a `model<N>/` folder already exists, the script stops so it doesn't overwrite
 
 **Still yours to set before running BRAINS:**
 - anything in `param/OPTIONS2D` and `OPTIONSCON`
-- the nodes/cores in `brains_start` and `post_process_start`, on the cluster
+- nothing in the job scripts, normally. Each runs in the folder you submit it from, and the job names are already `brains-<season>-model<N>` and `brains-post-<season>-model<N>`. If your run differs, check the **settings** block at the top of `brains_start` / `post_process_start`: the BRAINS program, `CDNEST_LIB` (the CDNest library folder, default `~/CDNest_debug`), and the temperature (`-pt20` for post-processing). Memory, cores and time are the `#SBATCH` lines.
+
+**Running on ARCC** (MedicineBow), for each model folder:
+```
+cd <your path>/season2/model6
+sbatch brains_start            # the BRAINS run (up to 5.5 days)
+sbatch post_process_start      # the posterior sample; can run while brains_start is still going
+```
+Then copy the result files back (see step 9).
 
 ### Step 9: `after_brains/analyze_brains.py`: after BRAINS — the mass, the lag, and is it any good?
 Run this after BRAINS has finished and you have copied its `data/` results back into the run folder
