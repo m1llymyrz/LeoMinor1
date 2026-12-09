@@ -13,10 +13,12 @@ What it reads
                       and, if you ran them, velocity_lags_<scheme>_<m#>.txt
 
 What it works out
-  BRAINS   black-hole mass  = exp(ln Mbh) x 10^6 Msun, for every posterior sample
+  BRAINS   (any BLR model 1-9, old or new BRAINS parameter names)
+           black-hole mass  = exp(ln Mbh) x 10^6 Msun, for every posterior sample
            mean lag         = centroid of the transfer function, sum(tau Psi) / sum(Psi), Psi summed over
                               velocity; per velocity column too (lag vs velocity)
-           R_BLR            = exp(ln Rblr), the mean BLR radius (light days)
+           R_BLR            = exp(ln Rblr), the mean BLR radius (light days); models 3 and 4 have only
+                              an inner radius, exp(ln Rin), reported as R_in
            inclination, opening angle
   CCF      lag              = whole-line CCF centroid / (1 + z)   (BRAINS works in the REST frame: it
                               divides the input times by 1 + z, so the CCF lag is converted to match)
@@ -40,18 +42,19 @@ the param file, so a copy of param_line2d with one is written there; the run fol
 
 Usage (from software/):
   python after_brains/analyze_brains.py          <- setup window (settings remembered per object)
-  python after_brains/analyze_brains.py <brains_run_dir> <output_dir> --ccf <ccf season folder> -em m0
+  python after_brains/analyze_brains.py <brains_run_dir, e.g. ../TON1187/brains_input/season2/model6> <output_dir> --ccf <ccf season folder> -em m0
         [--season season2] [--lsf 925] [--nboot 500] [--no-yanrong] [--no-window]
 
-Writes, in <output folder>/<season>/:
-  after_brains_<season>_<m#>.txt         the report: every number and every check, explained
-  after_brains_<season>_<m#>_<plot>.png  the viewer's plots (lag, mass, velocity, fit, widths, parameters)
+Writes, in <output folder>/<season>/model<N>/ (one BLR model per run of this script):
+  after_brains_<season>_model<N>_<m#>.txt         the report: every number and every check, explained
+  after_brains_<season>_model<N>_<m#>_<plot>.png  the viewer's plots (lag, mass, velocity, fit, widths, parameters)
   yanrong_plots/                         Yan-Rong's plots and their log
 """
 
 import os
 import re
 import sys
+import shutil
 import argparse
 import subprocess
 import numpy as np
@@ -153,6 +156,57 @@ def run_temperature(run_dir):
 
 # ================================================================ BRAINS
 
+def count_rows(path):
+    """Number of data lines (not '#') in a text file, read in blocks (no big memory)."""
+    n = 0
+    with open(path) as fh:
+        for line in fh:
+            if line.strip() and not line.startswith('#'):
+                n += 1
+    return n
+
+
+def transfer_function_lags(path, ns, ntau, chunk_samples=50):
+    """Mean lag per posterior sample and mean lag per velocity column, from tran2d_rec.txt.
+
+    The file is ns blocks of ntau rows (column 0 = lag, the rest = velocity columns); it is a few hundred MB,
+    so it is read chunk_samples blocks at a time instead of all at once.
+    BRAINS bins the clouds' lags into ntau equal bins (tau = bin centers), so the mean is a plain weighted sum.
+    """
+    rows = count_rows(path)
+    if not ntau or rows != ns * ntau:
+        ntau = rows // ns
+    mean_lag, lag_v = np.empty(ns), None
+    reader = pd.read_csv(path, sep=r'\s+', header=None, comment='#', chunksize=chunk_samples * ntau, dtype=np.float64)
+    start = 0
+    for block in reader:
+        tr = block.to_numpy().reshape(-1, ntau, block.shape[1])
+        tau, psi = tr[:, :, 0], tr[:, :, 1:]
+        if lag_v is None:
+            lag_v = np.empty((ns, psi.shape[2]))
+        k = tr.shape[0]
+        with np.errstate(invalid='ignore', divide='ignore'):
+            psi_tau = psi.sum(axis=2)
+            mean_lag[start:start + k] = (tau * psi_tau).sum(axis=1) / psi_tau.sum(axis=1)
+            lag_v[start:start + k] = (tau[:, :, None] * psi).sum(axis=1) / psi.sum(axis=1)
+        start += k
+    return mean_lag, lag_v
+
+
+def find_param(index, *patterns):
+    """Index of the first parameter whose name matches one of the regex patterns (None if none does).
+
+    Names differ between BRAINS versions and models: 0.1.9 (ARCC brains/20240307) writes BLR_model_ln(Mbh)
+    and BLR_model_Inc, newer versions BLR_model_ln(Mbh/1e6) and BLR_model_cos(Inc); models 3 and 4 have
+    an inner radius ln(Rin) instead of the mean radius ln(Rblr).
+    """
+    for pat in patterns:
+        for name, i in index.items():
+            if re.fullmatch(pat, name):
+                return i
+    return None
+
+
 def load_brains(run_dir):
     param = read_param_file(os.path.join(run_dir, 'param_line2d'))
     data = os.path.join(run_dir, 'data')
@@ -162,30 +216,32 @@ def load_brains(run_dir):
     ns = sample.shape[0]
     index = {p['name']: i for i, p in enumerate(names)}
 
-    # transfer functions: ns blocks of ntau rows; column 0 = lag, the rest = velocity columns
-    tr = pd.read_csv(os.path.join(data, 'tran2d_rec.txt'), sep=r'\s+', header=None, comment='#').to_numpy()
-    tr = tr.reshape(ns, tr.shape[0] // ns, tr.shape[1])
-    tau, psi = tr[:, :, 0], tr[:, :, 1:]
-    # BRAINS bins the clouds' lags into ntau equal bins (tau = bin centers), so the mean is a plain weighted sum
-    with np.errstate(invalid='ignore', divide='ignore'):
-        psi_tau = psi.sum(axis=2)
-        mean_lag = (tau * psi_tau).sum(axis=1) / psi_tau.sum(axis=1)
-        lag_v = (tau[:, :, None] * psi).sum(axis=1) / psi.sum(axis=1)
+    mean_lag, lag_v = transfer_function_lags(os.path.join(data, 'tran2d_rec.txt'), ns, int(float(param.get('NTau', 0))))
 
     line_file = os.path.join(run_dir, param['Line2DFile'])
     times, prof = read_line2d(line_file)
     em = re.search(r'_(m\d)$', param['Line2DFile'])
+    i_mass = find_param(index, r'BLR_model_ln\(Mbh.*\)')
+    if i_mass is None:
+        sys.exit('No black-hole mass parameter (BLR_model_ln(Mbh...)) in data/para_names_2d.txt')
+    i_rad = find_param(index, r'BLR_model_ln\(Rblr\)', r'BLR_model_ln\(Rin\)')
     out = {'param': param, 'z': z, 'names': names, 'index': index, 'sample': sample, 'ns': ns,
-           'mass': np.exp(sample[:, index['BLR_model_ln(Mbh)']]) * 1e6,
-           'rblr': np.exp(sample[:, index['BLR_model_ln(Rblr)']]),
-           'mean_lag': mean_lag, 'lag_v': lag_v, 'tau': tau, 'psi_tau': psi_tau,
+           'blr_model': param.get('FlagBLRModel', '?'),
+           'mass': np.exp(sample[:, i_mass]) * 1e6, 'mass_name': names[i_mass]['name'].replace('BLR_model_', ''),
+           'mean_lag': mean_lag, 'lag_v': lag_v,
            'times': times, 'wave_obs': prof[0, :, 0], 'flux': prof[:, :, 1], 'err': prof[:, :, 2],
            'line_file': line_file, 'em': em.group(1) if em else '', 'model': None,
            'line_center': float(param.get('LineCenter', 4861.0))}
-    if 'BLR_model_Inc' in index:
-        out['inc'] = np.degrees(np.arccos(np.clip(sample[:, index['BLR_model_Inc']], -1, 1)))
-    if 'BLR_model_Opn' in index:
-        out['opn'] = sample[:, index['BLR_model_Opn']]
+    if i_rad is not None:
+        out['rblr'] = np.exp(sample[:, i_rad])
+        out['radius_label'] = ('R_BLR, mean radius (light days)' if 'Rblr' in names[i_rad]['name']
+                               else 'R_in, inner BLR radius (light days)')
+    i_inc = find_param(index, r'BLR_model_Inc', r'BLR_model_cos\(Inc\)')      # cos(inclination) in both versions
+    if i_inc is not None:
+        out['inc'] = np.degrees(np.arccos(np.clip(sample[:, i_inc], -1, 1)))
+    i_opn = find_param(index, r'BLR_model_Opn')
+    if i_opn is not None:
+        out['opn'] = sample[:, i_opn]
     model_file = os.path.join(data, 'pline2d_data.txt')
     if os.path.isfile(model_file):
         _, mod = read_line2d(model_file)
@@ -340,22 +396,23 @@ def make_checks(b, c, res):
         out.append(check('INFO', 'BRAINS: fit to the data', 'no data/pline2d_data.txt',
                          'data/pline2d_data.txt (the model at the data points) was not found, so the fit was not checked.'))
     piled, unconstrained = prior_edges(b)
-    mass_piled = [p for p in piled if p[0] == 'ln(Mbh)']
+    mname = b['mass_name']
+    mass_piled = [p for p in piled if p[0] == mname]
     if mass_piled:
         out.append(check('BAD', 'BRAINS: mass at its prior edge', f'{mass_piled[0][2]:.0%} at the {mass_piled[0][1]} end',
-            'More than 20% of the ln(Mbh) samples are in the outer 5% of its prior range. The mass is then set by '
-            'the prior, not the data, and is not a measurement. Check the ln(Mbh) limits in data/para_names_2d.txt '
+            f'More than 20% of the {mname} samples are in the outer 5% of its prior range. The mass is then set by '
+            f'the prior, not the data, and is not a measurement. Check the {mname} limits in data/para_names_2d.txt '
             'and the BLR model; widening the prior and rerunning is the usual fix.'))
     else:
         mid = np.log10(summary(b['mass'])[0])
         out.append(check('GOOD', 'BRAINS: mass away from prior edges', f'log M = {mid:.2f}',
-            'Fewer than 20% of the ln(Mbh) samples are in the outer 5% of its prior, so the mass is not being '
+            f'Fewer than 20% of the {mname} samples are in the outer 5% of its prior, so the mass is not being '
             'held up by the prior limits. (See the "Parameters" tab: x-axes are the full prior range.)'))
-    if 'ln(Mbh)' in unconstrained:
+    if mname in unconstrained:
         out.append(check('BAD', 'BRAINS: mass constrained?', 'posterior covers > half the prior',
-            'The 68% interval of ln(Mbh) spans more than half of its prior range: the data barely constrain the '
+            f'The 68% interval of {mname} spans more than half of its prior range: the data barely constrain the '
             'mass. Do not quote it as a measurement.'))
-    others = [p for p in piled if p[0] != 'ln(Mbh)']
+    others = [p for p in piled if p[0] != mname]
     out.append(check('CHECK' if others else 'GOOD', 'BRAINS: other BLR parameters',
         ', '.join(f'{n} ({e})' for n, e, _ in others) if others else 'none at a prior edge',
         'BLR parameters with more than 20% of their samples in the outer 5% of the prior range at one end. '
@@ -583,7 +640,8 @@ def results_table(b, c, w, res):
         pk = c['peak']
         rows.append(('CCF peak lag, rest frame (days)', '--',
                      f'{pk[0] / (1 + b["z"]):.2f} -{pk[1] / (1 + b["z"]):.2f} +{pk[2] / (1 + b["z"]):.2f}'))
-    rows.append(('R_BLR, mean radius (light days)', fmt(summary(b['rblr'])), '--'))
+    if 'rblr' in b:
+        rows.append((b['radius_label'], fmt(summary(b['rblr'])), '--'))
     ccf_m = fmt(summary(res['mass_sigma'] / 1e6)) if 'mass_sigma' in res else '--'
     rows.append(('Black-hole mass (10^6 Msun)', fmt(summary(b['mass'] / 1e6)), ccf_m + '  (sigma_line)'))
     if 'mass_fwhm' in res:
@@ -612,7 +670,7 @@ def results_table(b, c, w, res):
 def write_report(path, a, b, c, w, rows, checks, yr_note):
     with open(path, 'w') as fh:
         fh.write(f'# analyze_brains.py -- {a.season}\n')
-        fh.write(f'# BRAINS run : {a.brains_run_dir}\n#   line file {os.path.basename(b["line_file"])}, z = {b["z"]}, '
+        fh.write(f'# BRAINS run : {a.brains_run_dir}\n#   BLR model {b["blr_model"]}, line file {os.path.basename(b["line_file"])}, z = {b["z"]}, '
                  f'{b["ns"]} posterior samples, temperature {b["temperature"]:g}\n')
         fh.write(f'# CCF       : {c["file"] if c else "none"}\n')
         if c:
@@ -634,18 +692,42 @@ def write_report(path, a, b, c, w, rows, checks, yr_note):
 
 # ================================================================ Yan-Rong's plots (bbackend, unchanged)
 
-YANRONG_SCRIPT = r'''
-import sys, matplotlib
+YANRONG_MAX_SAMPLES = 300      # bbackend loads every result file whole (2.8 GB for a 1902-sample run): it is given
+                               # a copy of the run thinned to this many posterior samples
+YANRONG_MEMORY_GB = 2.5        # each bbackend process is stopped (MemoryError) if it asks for more than this
+PER_SAMPLE_FILES = ('con_rec.txt', 'line2d_rec.txt', 'tran2d_rec.txt')   # one block per sample, blank line after each
+
+YANRONG_PLOTS = r'''
+import sys, resource, matplotlib
 matplotlib.use("Agg")
 from bbackend import bplotlib
-param, temp, clouds = sys.argv[1], float(sys.argv[2]), sys.argv[3]
+def mem():
+    return "%.2f GB" % (resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1e6)
+param, clouds, run = sys.argv[1], sys.argv[2], sys.argv[3]
 bp = bplotlib(param)
-steps = [("results_2d.pdf", lambda: bp.plot_results_2d_style2022()),
+print("LOADED, peak memory", mem(), flush=True)
+
+def corner_png():
+    """Yan-Rong's plot_blrmodel_para_hist() corner call, unchanged, on ALL posterior samples, saved as PNG:
+    his hist.pdf needs > 2.5 GB (matplotlib rasterizes every corner panel into a 37-inch PDF)."""
+    import numpy as np, corner
+    import matplotlib.pyplot as plt
+    matplotlib.rcParams["text.usetex"] = False
+    sample = np.loadtxt(run + "/data/posterior_sample_2d.txt", ndmin=2)
+    n = bp.num_param_blrmodel_rm
+    prange = np.c_[sample.min(axis=0), sample.max(axis=0)]
+    d = prange[:, 1] - prange[:, 0]
+    prange[:, 0] -= 0.1 * d
+    prange[:, 1] += 0.1 * d
+    names = [x.decode() if isinstance(x, bytes) else str(x) for x in bp.para_names["name"][:n]]
+    fig = corner.corner(sample[:, :n], range=prange[:n, :], smooth=True, smooth1d=True, labels=[x[10:] for x in names])
+    fig.savefig("hist.png", dpi=60, bbox_inches="tight")
+    plt.close(fig)
+steps = [("hist.png (corner plot, all samples)", corner_png),
+         ("results_2d.pdf", lambda: bp.plot_results_2d_style2022()),
          ("tran2d.pdf", lambda: bp.plot_tran2d()),
          ("tran1d.pdf", lambda: bp.plot_tran1d()),
-         ("hist.pdf", lambda: bp.plot_blrmodel_para_hist()),
          ("drw.pdf", lambda: bp.plot_drw_parameters()),
-         ("cdnest.pdf (temperature %g)" % temp, lambda: bp.postprocess(temperature=temp)),
          ("fig_clouds.jpg", lambda: bp.plot_clouds(fname=clouds)),
          ("fig_clouds_los.jpg", lambda: bp.plot_clouds_los(fname=clouds))]
 for name, step in steps:
@@ -654,32 +736,109 @@ for name, step in steps:
         print("MADE", name, flush=True)
     except Exception as err:
         print("FAILED", name, "--", type(err).__name__, err, flush=True)
+    print("   peak memory so far", mem(), flush=True)
+'''
+
+# cdnest.pdf: the same function bplotlib.postprocess() calls, run on the FULL run (it reads only small files)
+YANRONG_CDNEST = r'''
+import sys, matplotlib
+matplotlib.use("Agg")
+from bbackend import postprocess
+fdir, temp = sys.argv[1], float(sys.argv[2])
+try:
+    postprocess(2, temp=temp, fcut=0.0, fdir=fdir)
+    print("MADE cdnest.pdf (temperature %g)" % temp, flush=True)
+except Exception as err:
+    print("FAILED cdnest.pdf --", type(err).__name__, err, flush=True)
 '''
 
 
-def yanrong_plots(run_dir, out_dir, temperature):
-    """Run bbackend's plots in out_dir/yanrong_plots (his code writes to the current folder). Returns a note."""
-    folder = os.path.join(out_dir, 'yanrong_plots')
-    os.makedirs(folder, exist_ok=True)
+def thin_run(run_dir, thin_dir, nkeep):
+    """Copy of the run's data with nkeep posterior samples (evenly spaced + the most probable one), for bbackend.
+
+    Files are streamed line by line, so this needs almost no memory. Returns (kept, total).
+    """
+    data, tdata = os.path.join(run_dir, 'data'), os.path.join(thin_dir, 'data')
+    os.makedirs(tdata, exist_ok=True)
+    info = np.loadtxt(os.path.join(data, 'posterior_sample_info_2d.txt'), ndmin=1)
+    ns = info.size
+    keep = set(np.linspace(0, ns - 1, min(nkeep, ns)).astype(int)) | {int(np.argmax(info))}
+    for name in ('posterior_sample_2d.txt', 'posterior_sample_info_2d.txt'):        # '# ns' then one row per sample
+        with open(os.path.join(data, name)) as src, open(os.path.join(tdata, name), 'w') as dst:
+            dst.write(f'# {len(keep)}\n')
+            k = 0
+            for line in src:
+                if line.startswith('#') or not line.strip():
+                    continue
+                if k in keep:
+                    dst.write(line)
+                k += 1
+    for name in PER_SAMPLE_FILES:
+        with open(os.path.join(data, name)) as src, open(os.path.join(tdata, name), 'w') as dst:
+            k = 0
+            for line in src:
+                if k in keep:
+                    dst.write(line)
+                if not line.strip():
+                    k += 1
+    for name in ('para_names_2d.txt',):
+        shutil.copy(os.path.join(data, name), tdata)
+    shutil.copytree(os.path.join(run_dir, 'param'), os.path.join(thin_dir, 'param'), dirs_exist_ok=True)
+    return len(keep), ns
+
+
+def _limit_memory():
+    import resource
+    cap = int(YANRONG_MEMORY_GB * 1024 ** 3)
+    resource.setrlimit(resource.RLIMIT_AS, (cap, cap))
+
+
+def _run_capped(code, args, cwd, log):
+    env = dict(os.environ, OPENBLAS_NUM_THREADS='1', OMP_NUM_THREADS='1', MKL_NUM_THREADS='1', MPLBACKEND='Agg')
+    with open(log, 'a') as fh:
+        return subprocess.run([sys.executable, '-c', code] + args, cwd=cwd, stdout=fh, stderr=subprocess.STDOUT,
+                              env=env, preexec_fn=_limit_memory).returncode
+
+
+def param_copy(run_dir, file_dir, path):
+    """param_line2d with an absolute FileDir (bbackend needs one); data file paths point back to the real run."""
     text = open(os.path.join(run_dir, 'param_line2d')).read()
-    text = re.sub(r'^(FileDir\s+)\S+', lambda m: m.group(1) + os.path.abspath(run_dir) + '/', text, count=1, flags=re.M)
-    param = os.path.join(folder, 'param_line2d_absolute_filedir')
-    with open(param, 'w') as fh:
+    text = re.sub(r'^(FileDir\s+)\S+', lambda m: m.group(1) + os.path.abspath(file_dir) + '/', text, count=1, flags=re.M)
+    for key in ('ContinuumFile', 'Line2DFile'):
+        text = re.sub(rf'^({key}\s+)(\S+)', lambda m: m.group(1) + os.path.relpath(
+            os.path.join(os.path.abspath(run_dir), m.group(2)), os.path.abspath(file_dir)), text, count=1, flags=re.M)
+    with open(path, 'w') as fh:
         fh.write(text)
+
+
+def yanrong_plots(run_dir, out_dir, temperature):
+    """Yan-Rong's bbackend plots in out_dir/yanrong_plots (his code writes to the current folder). Returns (note, ESS)."""
+    folder = os.path.join(out_dir, 'yanrong_plots')
+    thin = os.path.join(folder, 'thinned_run')
+    os.makedirs(folder, exist_ok=True)
     log = os.path.join(folder, 'yanrong_plots.log')
-    print(f'Making Yan-Rong\'s plots with bbackend in {folder} (about a minute)...')
-    with open(log, 'w') as fh:
-        proc = subprocess.run([sys.executable, '-c', YANRONG_SCRIPT, param, f'{temperature:g}',
-                               os.path.join(os.path.abspath(run_dir), 'data', 'clouds.txt')],
-                              cwd=folder, stdout=fh, stderr=subprocess.STDOUT)
+    open(log, 'w').close()
+    kept, ns = thin_run(run_dir, thin, YANRONG_MAX_SAMPLES)
+    print(f"Making Yan-Rong's plots with bbackend in {folder}\n"
+          f"  (from {kept} of the {ns} posterior samples, to keep memory low; about a minute)...")
+    param = os.path.join(folder, 'param_line2d_thinned')
+    param_copy(run_dir, thin, param)
+    rc = _run_capped(YANRONG_PLOTS, [param, os.path.join(os.path.abspath(run_dir), 'data', 'clouds.txt'),
+                                     os.path.abspath(run_dir)], folder, log)
+    _run_capped(YANRONG_CDNEST, [os.path.abspath(run_dir) + '/', f'{temperature:g}'], folder, log)
+    shutil.rmtree(thin, ignore_errors=True)              # only the plots are kept
+    os.remove(param)
     lines = open(log).read().splitlines()
     made = [l[5:] for l in lines if l.startswith('MADE ')]
     failed = [l[7:] for l in lines if l.startswith('FAILED ')]
     ess = next((l for l in lines if l.startswith('Effective sample size')), '')
-    if proc.returncode and not made:
+    if rc and not made:
         tail = '\n'.join(lines[-3:])
         return f'bbackend did not run (is it installed? pip install it from brains_resources). See {log}:\n{tail}', ''
-    note = f'{len(made)} made in {folder}' + (f'; failed: {"; ".join(failed)}' if failed else '')
+    note = (f'{len(made)} made in {folder} (results_2d, tran, clouds from {kept} of {ns} samples; '
+            f'hist.png and cdnest from all)' + (f'; failed: {"; ".join(failed)}' if failed else ''))
+    if any('drw.pdf' in f and 'dynamic range' in f for f in failed):
+        note += ('\n  (drw.pdf fails when the continuum DRW parameters are fixed, FlagFixVar 1: nothing to plot)')
     return note, ess
 
 
@@ -755,8 +914,15 @@ class Viewer:
 
 # ================================================================ settings + main
 
+def default_model(v, object_dir):
+    """The first model typed in make_brains_input.py's 'BLR models to run' box."""
+    first = str(v.get('brains_models', '6')).replace(',', ' ').replace('-', ' ').split()
+    return first[0] if first else '6'
+
+
 def default_run_dir(v, object_dir):
-    return os.path.join(v.get('brains_input_dir', 'brains_input'), v.get('season', 'season1'))
+    return os.path.join(v.get('brains_input_dir', 'brains_input'), v.get('season', 'season1'),
+                        f"model{v.get('brains_model') or default_model(v, object_dir)}")
 
 
 def run_dir_problem(path):
@@ -768,6 +934,8 @@ def run_dir_problem(path):
 
 FIELDS = [
     sw.SEASON,
+    sw.Field('brains_model', 'BLR model', 'choice', default_model, 'which model run to analyse (one at a time)',
+             options=tuple(str(m) for m in range(1, 10))),
     sw.Field('brains_run_dir', 'BRAINS run folder', 'dir', default_run_dir,
              'the folder BRAINS ran in, with data/ results copied back', check=run_dir_problem),
     sw.Field('ccf_dir', 'CCF results folder', 'dir', 'ccf', 'from ccf_lags.py; reads <this>/<season>/'),
@@ -776,7 +944,7 @@ FIELDS = [
     sw.Field('lsf', 'Instrumental FWHM (km/s)', 'float', 925, 'removed from the line widths (MAHA: 925)'),
     sw.Field('nboot', 'Line-width bootstraps', 'int', 500, 'pixel bootstraps of the RMS profile'),
     sw.Field('yanrong', "Also make Yan-Rong's plots", 'bool', 'yes', 'his bbackend code, unchanged (about a minute)'),
-    sw.Field('after_dir', 'Output folder', 'outdir', 'after_brains', 'results go in <this>/<season>/'),
+    sw.Field('after_dir', 'Output folder', 'outdir', 'after_brains', 'results go in <this>/<season>/model<N>/'),
 ]
 
 
@@ -786,7 +954,7 @@ def get_settings():
                             'After BRAINS: mass and lag from BRAINS next to the CCF ones, with checks.',
                             notes=sw.ERROR_METHODS_NOTE)
         v['ccf_season_dir'] = os.path.join(v['ccf_dir'], v['season'])
-        v['out_dir'] = os.path.join(v['after_dir'], v['season'])
+        v['out_dir'] = os.path.join(v['after_dir'], v['season'], f"model{v['brains_model']}")
         v['window'] = True
         return argparse.Namespace(**v)
     parser = argparse.ArgumentParser(description='After BRAINS: mass and lag, BRAINS vs CCF. '
@@ -831,13 +999,13 @@ def main():
     checks = make_checks(b, c, res)
     rows = results_table(b, c, w, res)
 
-    tag = f'{a.season}_{b["em"] or a.ccf_em}'
+    tag = f'{a.season}_model{b["blr_model"]}_{b["em"] or a.ccf_em}'
     yr_note, ess = ('skipped', '')
     if a.yanrong:
         yr_note, ess = yanrong_plots(a.brains_run_dir, a.out_dir, b['temperature'])
         print(yr_note)
         if ess:
-            checks.insert(2, check('INFO', 'BRAINS: effective sample size', ess.split('=')[-1].strip(),
+            checks.insert(2, check('INFO', 'BRAINS: effective sample size', f"{float(ess.split('=')[-1]):.0f}",
                 'From Yan-Rong\'s post-processing (cdnest.pdf): roughly how many independent samples the nested '
                 'sampling run contains at this temperature. It should be comparable to the number of posterior '
                 'samples; much smaller means the run is dominated by a few samples.'))
@@ -853,7 +1021,7 @@ def main():
         print(f'  [{ch["status"]:5}] {ch["name"]}: {ch["value"]}')
     print(f'\nReport: {report}')
     if a.window:
-        Viewer(f'analyze_brains.py -- {a.season}', rows, checks, figs, os.path.abspath(a.out_dir)).root.mainloop()
+        Viewer(f'analyze_brains.py -- {a.season}, BLR model {b["blr_model"]}', rows, checks, figs, os.path.abspath(a.out_dir)).root.mainloop()
 
 
 if __name__ == '__main__':

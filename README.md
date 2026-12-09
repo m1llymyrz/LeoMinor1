@@ -63,7 +63,9 @@ Your answers are saved in `<object folder>/brains_settings.txt`, so the next scr
 5. brains_and_int_hb.py  nar_sub       -> BRAINS line file + integrated H-beta  (brains/, integrated/)
 6. plot_cont_hb_fluxes.py (check)      -> continuum vs H-beta plot   (integrated/)
 7. ccf_lags.py           continuum + H-beta -> CCF lags              (ccf/)
-8. make_brains_input.py  BRAINS files + templates -> run folder     (brains_input/)
+8. make_brains_input.py  BRAINS files + templates -> run folders    (brains_input/<season>/model<N>/)
+   ... run BRAINS on the cluster, copy its data/ results back into the run folder ...
+9. after_brains/analyze_brains.py  BRAINS results + CCF -> mass, lag, checks  (after_brains/)
 ```
 
 Step 1 is independent of steps 2–4, so you can do it first or last, but it must be done before step 5.
@@ -244,6 +246,7 @@ python ccf_lags.py
 
 Writes in `ccf/<season>/`:
 - `ccf_whole_line_m#.txt` / `.png`
+- `ccf_whole_line_m#_centroids.txt`: every Monte Carlo centroid lag, used by step 9 for the CCF mass
 - `velocity_lags_<scheme>_m#.txt`
 - `lc_bin<k>_<scheme>_m#.txt`
 - `velocity_lags_m#.png`
@@ -254,7 +257,8 @@ Writes in `ccf/<season>/`:
 
 
 ### Step 8: `make_brains_input.py`: the BRAINS run folder
-This script collects everything one BRAINS run needs into one folder, ready to upload to the cluster. Choose:
+This script collects everything a BRAINS run needs into one folder per BLR model, ready to upload to the cluster. Choose:
+- the **BLR models** you will run: type only those, e.g. `6`, or `4 5 6 7 8 9`, or `4-9`. One folder is made per model, with **FlagBLRModel** already set. The default is 6, the model used for the earlier runs.
 - the **error method**: one per run; m0 was used for the earlier BRAINS runs
 - the **continuum file**: the time-delay-checked one by default
 
@@ -262,22 +266,69 @@ The run templates come from `brains_resources/`, two folders above `software/`. 
 
 ```
 python make_brains_input.py
-python make_brains_input.py ../TON1187/ ../TON1187/brains/ ../TON1187/brains_input/ season2 -em m0
+python make_brains_input.py ../TON1187/ ../TON1187/brains/ ../TON1187/brains_input/ season2 -em m0 --models 4 5 6 7 8 9
 ```
-Options: `--cont checked|unchecked|surveys`, `--resources <brains_resources folder>`, `--overwrite`.
+Options: `--models <numbers>` (default 6), `--cont checked|unchecked|surveys`, `--resources <brains_resources folder>`, `--overwrite`.
 
-Writes `brains_input/<season>/`:
+Writes `brains_input/<season>/model<N>/` for each model, each one a complete run folder:
 - `data/`: the continuum file and `brains_hb_<season>.txt_m#`
-- `param_line2d`: the template, with **Redshift** (from `parameters`), **ContinuumFile** and **Line2DFile** filled in
+- `param_line2d`: the template, with **FlagBLRModel**, **Redshift** (from `parameters`), **ContinuumFile** and **Line2DFile** filled in
 - `param/OPTIONS2D`, `param/OPTIONSCON`, `brains_start`, `post_process_start`: copied unchanged
 - `parameters`: the object's parameters file
 
-If `<season>/` already exists, the script stops so it doesn't overwrite your edits or BRAINS results. Tick "Replace an existing folder", or add `--overwrite`, to rebuild it.
+If a `model<N>/` folder already exists, the script stops so it doesn't overwrite your edits or BRAINS results. Tick "Replace an existing folder", or add `--overwrite`, to rebuild it, or leave that model out of the list. Upload each model folder and run BRAINS inside it.
 
 **Still yours to set before running BRAINS:**
-- `FlagBLRModel`, the BLR model number, in `param_line2d`
 - anything in `param/OPTIONS2D` and `OPTIONSCON`
 - the nodes/cores in `brains_start` and `post_process_start`, on the cluster
+
+### Step 9: `after_brains/analyze_brains.py`: after BRAINS — the mass, the lag, and is it any good?
+Run this after BRAINS has finished and you have copied its `data/` results back into the run folder
+(`brains_input/<season>/model<N>/`). It analyses one BLR model at a time: choose the model in the window. It puts the BRAINS results next to the CCF results from step 7 and checks them.
+
+**What it works out**
+
+| | BRAINS | CCF (from step 7) |
+|---|---|---|
+| H-beta lag (rest frame) | mean lag: centroid of the transfer function | CCF centroid ÷ (1 + z) |
+| Black-hole mass | exp(ln Mbh) × 10⁶ M☉ | f × c τ V² / G with the RMS line width: σ_line (f = 4.47) **and** FWHM (f = 1.12), Woo et al. 2015 |
+| Also | R_BLR, inclination, opening angle, lag vs velocity | RMS σ_line and FWHM (instrumental 925 km/s removed), lag vs velocity |
+
+Plus the **implied f** = M_BRAINS / (c τ V² / G): the virial factor BRAINS says this AGN has.
+BRAINS works in the rest frame (it divides the times by 1 + z), so the CCF lags are converted to match.
+The line widths come from the RMS of the same nightly H-beta profiles BRAINS fit.
+
+**The checks.** Each check is marked GOOD, CHECK or BAD. Click one in the window to see what it means and what to do about it:
+- enough posterior samples; the temperature; how well the model fits the data (χ² per pixel)
+- the mass, or other BLR parameters, piled up against the edge of their prior
+- the CCF: peak r, how many σ the lag is from zero, whether the lag hits the end of the search range
+- BRAINS lag vs CCF lag, and the implied f vs the usual f
+
+```
+python after_brains/analyze_brains.py
+python after_brains/analyze_brains.py ../TON1187/brains_input/season2/model6 ../TON1187/after_brains/season2/model6 --ccf ../TON1187/ccf/season2 -em m0 --season season2
+```
+Options: `--lsf <km/s>` (default 925), `--nboot <n>` (line-width bootstraps, default 500), `--no-yanrong`, `--no-window`.
+
+It needs Yan-Rong's **bbackend** package for his plots (`pip install` it from the zip in `brains_resources/`). Without it, everything else still works.
+
+It works for any BLR model (1–9) and for both the BRAINS version on ARCC and newer ones (they name the mass and inclination parameters differently). Models 3 and 4 have no mean radius, only an inner radius (R_in).
+
+Copy back only what the script needs (the `restart*` files are big and not used):
+`data/` → `posterior_sample_2d.txt`, `posterior_sample_info_2d.txt`, `para_names_2d.txt`, `tran2d_rec.txt`, `pline2d_data.txt`, `con_rec.txt`, `line2d_rec.txt`, `clouds.txt`, `levels_2d.txt`, `sample_2d.txt`, `sample_info_2d.txt`.
+
+Writes `after_brains/<season>/model<N>/`:
+- `after_brains_<season>_model<N>_m#.txt`: the report, with every number and every check explained
+- `after_brains_<season>_model<N>_m#_<plot>.png`: the window's plots (lag, mass, lag vs velocity, fit, line widths, parameters)
+- `yanrong_plots/`: Yan-Rong's own plots, from his code unchanged: `results_2d.pdf`, `tran2d.pdf`, `tran1d.pdf`, `cdnest.pdf`, `fig_clouds.jpg`, `fig_clouds_los.jpg`, and `hist.png` (his corner plot)
+
+**Memory.** Yan-Rong's code reads every BRAINS result file whole, which needed 2.8 GB for a 1902-sample run and crashed WSL. So:
+- his plots are made from a temporary copy of the run thinned to 300 posterior samples (the most probable one is always kept);
+- `cdnest.pdf` and the corner plot use **all** the samples;
+- his corner plot is saved as PNG, because his PDF version alone needs more than 2.5 GB;
+- each of his plotting processes is stopped if it asks for more than 2.5 GB.
+
+The whole script stays under about 0.5 GB. All of this script's own numbers use every sample.
 
 ---
 
@@ -295,9 +346,11 @@ python brains_and_int_hb.py
 python plot_cont_hb_fluxes.py
 python ccf_lags.py
 python make_brains_input.py
+# ... BRAINS on the cluster, then copy data/ back into brains_input/season2/model<N>/ ...
+python after_brains/analyze_brains.py
 ```
 
-When it's done, `TON1187/brains_input/season2/` holds the BRAINS run folder. It contains the continuum file, the H-beta line file, `param_line2d` with the redshift and file names filled in, and the cluster job scripts. Set the BLR model in `param_line2d`, then upload the folder.
+When it's done, `TON1187/brains_input/season2/model<N>/` holds one BRAINS run folder per model you listed. Each contains the continuum file, the H-beta line file, `param_line2d` with the BLR model, redshift and file names filled in, and the cluster job scripts. Upload the folders and run BRAINS in each.
 
 ---
 
@@ -307,13 +360,15 @@ The 8 scripts you run (steps 1–8) are in `software/` itself. Everything else i
 
 | Folder / file | What it is |
 |---|---|
-| `backend_code/` | helpers the 8 steps import. You don't run these. |
+| `backend_code/` | helpers the steps import. You don't run these. |
 | `backend_code/setup_window.py` | the setup window every step opens |
 | `backend_code/brains_tools.py` | small shared helpers for reading files and asking questions |
 | `backend_code/ztf_sky_picker.py` | the ZTF sky picker. Used by `grab_data.py`; can also be run on its own. |
 | `backend_code/PYCCF.py` | pyCCF by Sun & Grier, unchanged |
+| `backend_code/measure_linewidth.py` | FWHM and σ_line with a pixel bootstrap (Peterson et al. 2004 / MAHA), from `research/software/`; only `np.trapz` updated for numpy 2. Used by step 9. |
+| `after_brains/analyze_brains.py` | step 9: BRAINS results vs CCF, with checks |
 | `old_code/` | the original scripts from before the rewrite, plus Aidan's scripts the pipeline doesn't use (below) |
-| `old_code/check_model_params.py`, `correlation_test.py`, `view_mass_dist.py` | Aidan's: for analysing BRAINS results **after** a BRAINS run |
+| `old_code/check_model_params.py`, `correlation_test.py`, `view_mass_dist.py` | Aidan's: for analysing BRAINS results **after** a BRAINS run (replaced by step 9) |
 | `old_code/mfv_cont_adj.py` | Aidan's mean-fractional-variance continuum adjustment (old step 7b). **Not updated** for the new folder layout. |
 | `old_code/com_list.py` | Aidan's: makes `combined.txt_<season>` (list of nights). Optional: `brains_and_int_hb.py` uses that file if it exists, otherwise `flux.lst_<season>`. |
 | `old_code/plot_meanrms.py` | Aidan's mean/RMS spectrum plot |

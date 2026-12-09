@@ -4,24 +4,26 @@ make_brains_input.py -- gather everything one BRAINS run needs into one folder, 
 
 Written Dec 2026 (ADG). Does what step 9 of Aidan Ferguson's old README did by hand.
 
-Makes <object>/brains_input/<season>/ containing:
+Makes <object>/brains_input/<season>/model<N>/ for each BLR model N you list (one model or several),
+each one a complete BRAINS run folder containing:
   data/<continuum file>          from create_cont_dynmod.py (default: the time-delay-checked one)
   data/brains_hb_<season>.txt_m#  from brains_and_int_hb.py, for the ONE error method you choose
   param/OPTIONS2D, param/OPTIONSCON        copied from brains_resources/param/
   param_line2d                   copied from brains_resources/, with these lines filled in:
+                                   FlagBLRModel  <- N
                                    Redshift      <- z from the object's `parameters` file
                                    ContinuumFile <- data/<continuum file>
                                    Line2DFile    <- data/brains_hb_<season>.txt_m#
   brains_start, post_process_start         copied from brains_resources/ (the cluster job scripts)
   parameters                     the object's parameters file
 
-Still yours to set before running BRAINS: FlagBLRModel (the BLR model number) in param_line2d,
-anything in param/OPTIONS2D and OPTIONSCON, and the node/core numbers in brains_start and
+Still yours to set before running BRAINS: anything in param/OPTIONS2D and OPTIONSCON, other
+param_line2d settings (e.g. BLRParFix), and the node/core numbers in brains_start and
 post_process_start on the cluster.
 
 Usage (from software/):
   python make_brains_input.py              <- opens the setup window (settings remembered per object)
-  python make_brains_input.py ../TON1187/ ../TON1187/brains/ ../TON1187/brains_input/ season2 -em m0
+  python make_brains_input.py ../TON1187/ ../TON1187/brains/ ../TON1187/brains_input/ season2 -em m0 --models 4 5 6 7 8 9
 """
 
 import os
@@ -42,6 +44,25 @@ CONTINUA = {
     'surveys': 'cont_dynmod_with_surveys_{s}.txt',
 }
 TEMPLATES = ('param_line2d', 'brains_start', 'post_process_start')
+BLR_MODELS = range(1, 10)      # BRAINS FlagBLRModel 1-9 (6 = Pancoast et al. 2014, the one used so far)
+
+
+def parse_models(text):
+    """'4 5 6' or '4,5,6' or '4-9' -> [4, 5, 6]; None if anything is not a model 1-9."""
+    models = []
+    for part in str(text).replace(',', ' ').split():
+        lo, _, hi = part.partition('-')
+        try:
+            models += list(range(int(lo), int(hi or lo) + 1))
+        except ValueError:
+            return None
+    if not models or any(m not in BLR_MODELS for m in models):
+        return None
+    return sorted(set(models))
+
+
+def models_problem(text):
+    return None if parse_models(text) else 'type BLR model numbers from 1 to 9, e.g. "6" or "4 5 6 7 8 9" or "4-9"'
 
 
 def set_value(text, key, value):
@@ -64,10 +85,29 @@ def make_input(arg):
         if not os.path.exists(os.path.join(arg.brains_resources, name)):
             sys.exit(f'brains_resources folder {arg.brains_resources} has no {name}')
 
-    out = os.path.join(arg.brains_input_dir, s)
-    if os.path.exists(out) and not arg.overwrite:
-        sys.exit(f'{out} already exists (it may hold your edits or BRAINS results).\n'
-                 'Tick "Replace an existing folder" (or use --overwrite) to rebuild it.')
+    models = parse_models(arg.brains_models)
+    if not models:
+        sys.exit(models_problem(arg.brains_models))
+    outs = {m: os.path.join(arg.brains_input_dir, s, f'model{m}') for m in models}
+    existing = [o for o in outs.values() if os.path.exists(o)]
+    if existing and not arg.overwrite:
+        sys.exit('Already there (they may hold your edits or BRAINS results):\n  ' + '\n  '.join(existing) +
+                 '\nTick "Replace an existing folder" (or use --overwrite) to rebuild them, '
+                 'or leave those models out of the list.')
+    z = bt.read_parameters(params)['z']
+    with open(os.path.join(arg.brains_resources, 'param_line2d')) as fh:
+        template = fh.read()
+    for m, out in outs.items():
+        make_model_folder(arg, out, m, z, template, cont, line, params)
+    print(f'\nparam_line2d: Redshift {z:g}, ContinuumFile data/{os.path.basename(cont)}, '
+          f'Line2DFile data/{os.path.basename(line)}')
+    print('Before running BRAINS: check param/OPTIONS2D and OPTIONSCON, and set the nodes/cores in '
+          'brains_start and post_process_start on the cluster.\n'
+          'Upload each model folder and run BRAINS inside it.')
+
+
+def make_model_folder(arg, out, model, z, template, cont, line, params):
+    """One complete BRAINS run folder for BLR model `model`."""
     if os.path.exists(out):
         shutil.rmtree(out)
     os.makedirs(os.path.join(out, 'data'))
@@ -79,23 +119,17 @@ def make_input(arg):
         shutil.copy(os.path.join(arg.brains_resources, name), out)
     shutil.copy(params, out)
 
-    z = bt.read_parameters(params)['z']
-    with open(os.path.join(arg.brains_resources, 'param_line2d')) as fh:
-        text = fh.read()
+    text = set_value(template, 'FlagBLRModel', str(model))
     text = set_value(text, 'Redshift', f'{z:g}')
     text = set_value(text, 'ContinuumFile', 'data/' + os.path.basename(cont))
     text = set_value(text, 'Line2DFile', 'data/' + os.path.basename(line))
     with open(os.path.join(out, 'param_line2d'), 'w') as fh:
         fh.write(text)
 
-    print(f'BRAINS input for {s} ({arg.brains_em}) in {out}:')
+    print(f'BLR model {model} ({arg.brains_em}): {out}')
     for root, dirs, files in sorted(os.walk(out)):
         for f in sorted(files):
             print('  ' + os.path.relpath(os.path.join(root, f), out))
-    print(f'param_line2d: Redshift {z:g}, ContinuumFile data/{os.path.basename(cont)}, '
-          f'Line2DFile data/{os.path.basename(line)}')
-    print('Before running BRAINS: set FlagBLRModel in param_line2d, check param/OPTIONS2D and OPTIONSCON,\n'
-          'and set the nodes/cores in brains_start and post_process_start on the cluster.')
 
 
 def default_resources(v, object_dir):
@@ -104,8 +138,11 @@ def default_resources(v, object_dir):
 
 FIELDS = [
     sw.SPECTRA_DIR, sw.BRAINS_DIR,
-    sw.Field('brains_input_dir', 'BRAINS input folder', 'outdir', 'brains_input', 'the run folder goes in <this>/<season>/'),
+    sw.Field('brains_input_dir', 'BRAINS input folder', 'outdir', 'brains_input',
+             'run folders go in <this>/<season>/model<N>/'),
     sw.SEASON,
+    sw.Field('brains_models', 'BLR models to run', 'text', '6',
+             'only the models you will run: e.g. 6, or 4 5 6 7 8 9, or 4-9', check=models_problem),
     sw.Field('brains_em', 'H-beta error method', 'choice', 'm0', 'one line file per BRAINS run (see Notes)',
              options=('m0', 'm1', 'm2', 'm3', 'm4')),
     sw.Field('brains_cont', 'Continuum file', 'choice', 'checked',
@@ -113,7 +150,7 @@ FIELDS = [
     sw.Field('brains_resources', 'brains_resources folder', 'dir', default_resources,
              'templates: param/, param_line2d, brains_start, post_process_start'),
     sw.Field('overwrite', 'Replace an existing folder', 'bool', 'no',
-             'deletes and rebuilds <season>/ (your edits there are lost)', remember=False),
+             'deletes and rebuilds those model<N>/ folders (your edits there are lost)', remember=False),
 ]
 
 
@@ -128,15 +165,19 @@ def get_settings():
                                                  'Run with no arguments to get the setup window.')
     parser.add_argument('spectra_dir', help='folder with the parameters file')
     parser.add_argument('brains_dir', help='folder that holds the brains season folders (probably "brains")')
-    parser.add_argument('brains_input_dir', help='output; the run folder goes in <this>/<season>/')
+    parser.add_argument('brains_input_dir', help='output; run folders go in <this>/<season>/model<N>/')
     parser.add_argument('season', help='season name, e.g. season2')
     parser.add_argument('-em', dest='brains_em', default='m0', help='H-beta error method (default m0)')
     parser.add_argument('--cont', dest='brains_cont', choices=tuple(CONTINUA), default='checked',
                         help='which create_cont_dynmod.py continuum (default: checked)')
     parser.add_argument('--resources', dest='brains_resources', default=DEFAULT_RESOURCES,
                         help=f'brains_resources folder (default {DEFAULT_RESOURCES})')
-    parser.add_argument('--overwrite', action='store_true', help='rebuild <season>/ if it already exists')
-    return parser.parse_args()
+    parser.add_argument('--models', dest='brains_models', nargs='+', default=['6'],
+                        help='BLR models to make run folders for, e.g. --models 4 5 6 7 8 9 (default 6)')
+    parser.add_argument('--overwrite', action='store_true', help='rebuild model folders that already exist')
+    a = parser.parse_args()
+    a.brains_models = ' '.join(a.brains_models)
+    return a
 
 
 def main():
