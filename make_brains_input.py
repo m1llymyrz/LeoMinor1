@@ -11,6 +11,7 @@ each one a complete BRAINS run folder containing:
   param/OPTIONS2D, param/OPTIONSCON        copied from brains_resources/param/
   param_line2d                   copied from brains_resources/, with these lines filled in:
                                    FlagBLRModel  <- N
+                                   FileDir       <- ./  (BRAINS writes data/ results into the run folder)
                                    Redshift      <- z from the object's `parameters` file
                                    ContinuumFile <- data/<continuum file>
                                    Line2DFile    <- data/brains_hb_<season>.txt_m#
@@ -120,6 +121,7 @@ def make_model_folder(arg, out, model, z, template, cont, line, params):
     shutil.copy(params, out)
 
     text = set_value(template, 'FlagBLRModel', str(model))
+    text = set_value(text, 'FileDir', './')            # BRAINS writes its results into FileDir: the run folder itself
     text = set_value(text, 'Redshift', f'{z:g}')
     text = set_value(text, 'ContinuumFile', 'data/' + os.path.basename(cont))
     text = set_value(text, 'Line2DFile', 'data/' + os.path.basename(line))
